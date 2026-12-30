@@ -3,8 +3,8 @@ from datetime import datetime
 from unittest.mock import patch
 
 import gallery
-from apply_schedule import missing_future, parse_prerec, schedule_lines
-from sync import apply_prerec, classify, mark_yearend
+from apply_schedule import missing_future, parse_notices, schedule_lines
+from sync import apply_notices, classify, mark_yearend
 
 
 SCHEDULE = """10/7 수 19시 유튜브 [워크맨 워크돌 EP.29] : 지원
@@ -128,17 +128,33 @@ class GalleryTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 schedule_lines(bad)
 
-    def test_confirmed_prerecording_is_validated_and_attached(self):
-        record = parse_prerec('2027-01-07, 2027-01-08, 뮤직뱅크', '2027-01-08')
-        for bad in ('2027-01-07,2027-01-08,모르는방송', '2026-12-01,2026-12-02,뮤직뱅크', '2027-01-07,2027-01-06,뮤직뱅크', '2027-01-07'):
+    def test_official_notice_titles_become_records(self):
+        text = """261231 fromis_9 MBC 2026 가요대제전 본방송 참여 안내
+261230 fromis_9 송하영 MBC 2026 가요대제전 사전녹화 참여 안내
+fromis_9 2nd FANMEETING [FROMIS ON AIR : 친구] 상세 안내
+사운드체크 2027-01-23
+261229 fromis_9 MBC 쇼음악중심 사전녹화, 본방송(MC석) 및 미니팬미팅 참여 안내
+261228 fromis_9 JTBC 처음보는방송 사전녹화 참여 안내
+260730 fromis_9 Mnet 엠카운트다운 본방송 참여 안내
+260723 fromis_9 Mnet 엠카운트다운 사전녹화 및 본방송 참여 안내"""
+        records, unknown = parse_notices(text, '2026-12-31')
+        self.assertEqual(records, [{'d': '2026-12-30', 'show': '가요대제전'}, {'d': '2027-01-23', 'sc': 1}, {'d': '2026-12-29', 'show': '쇼! 음악중심'}])
+        self.assertEqual(len(unknown), 1)
+        for bad in ('사운드체크 2027-02-30', '261330 fromis_9 KBS 뮤직뱅크 사전녹화 참여 안내', '사운드체크 2029-01-23'):
             with self.assertRaises(ValueError):
-                parse_prerec(bad, '2027-01-08')
-        live = {'d': '2027-01-08', 't': '[새 노래] 1주차 뮤직뱅크 본방', 'c': 'music', 'n': '뮤직뱅크', 'k': 'live'}
-        events = {'a': live, 'b': {**live, 'd': '2027-01-15'}, 'c': {**live, 'n': '인기가요', 't': '[새 노래] 1주차 인기가요 본방'}}
-        apply_prerec(events, [record])
+                parse_notices(bad, '2026-12-31')
+
+    def test_notices_attach_to_the_nearest_broadcast(self):
+        live = {'d': '2027-01-09', 't': '[새 노래] 1주차 쇼! 음악중심 본방', 'c': 'music', 'n': '쇼! 음악중심', 'k': 'live'}
+        events = {'a': live, 'b': {**live, 'd': '2027-01-16'}, 'c': {**live, 'd': '2027-01-08', 'n': '뮤직뱅크', 't': '뮤직뱅크 본방'},
+                  'f': {'d': '2027-01-23', 't': '팬미팅', 'c': 'fanmeeting'}}
+        waiting = apply_notices(events, [{'d': '2027-01-07', 'show': '쇼! 음악중심'}, {'d': '2027-01-08', 'show': '뮤직뱅크'},
+                                         {'d': '2027-01-23', 'sc': 1}, {'d': '2027-01-01', 'show': '인기가요'}])
         self.assertEqual((events['a']['s'], events['a']['sd']), (1, '2027-01-07'))
         self.assertNotIn('s', events['b'])
-        self.assertNotIn('s', events['c'])
+        self.assertEqual((events['c']['s'], 'sd' in events['c']), (1, False))
+        self.assertTrue(events['f']['sc'])
+        self.assertEqual(waiting, [{'d': '2027-01-01', 'show': '인기가요'}])
 
     def test_missing_future_gallery_events_are_reported(self):
         event = {'d': '2027-01-23', 't': '팬미팅', 'c': 'fanmeeting', 'source': 'gallery'}

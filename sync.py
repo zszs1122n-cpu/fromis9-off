@@ -142,8 +142,9 @@ YEAREND_PREREC = {
     "2026-12-31": "2026-12-30",  # MBC 가요대제전 (하영)
 }
 
-# 갤러리에서 확인된 사녹 기록 (apply_schedule.py --prerec 이 추가한다): [{"d": 사녹 날짜, "of": 본방 날짜, "show": 방송 이름}]
-PREREC_FILE = ROOT / "prerec.json"
+# 프롬 공식 공지에서 확인한 사녹·사운드체크 (apply_schedule.py --notices 가 추가한다):
+# [{"d": 사녹 날짜, "show": 방송 이름}, {"d": 공연 날짜, "sc": 1}]
+NOTICES_FILE = ROOT / "notices.json"
 
 # 사녹이 있었던 활동 주차 (사용자 확인). 활동 첫 음방이 있는 주(월~일)가 1주차.
 # 키는 연도 또는 활동명(활동명이 먼저). 값이 None이면 그 주의 모든 음방에 사녹, 집합이면 그 방송에만 사녹.
@@ -281,15 +282,28 @@ def mark_yearend(events: dict):
                 e["sd"] = rec
 
 
-def apply_prerec(events: dict, records: list):
-    """확인된 사녹을 같은 날짜·방송의 본방에 표시한다. 본방이 아직 없으면 생긴 뒤에 붙는다."""
+def apply_notices(events: dict, records: list):
+    """공지로 확인된 사녹·사운드체크를 표시하고, 붙일 일정이 아직 없는 기록을 돌려준다."""
+    waiting = []
     for r in records:
-        for e in events.values():
-            if e["c"] == "music" and e["t"].endswith("본방") and e["d"] == r["of"] and r["show"] in (e.get("n") or e["t"]):
+        if r.get("sc"):
+            hits = [e for e in events.values() if e["c"] in ("concert", "fanmeeting") and e["d"] == r["d"]]
+            for e in hits:
+                e["sc"] = True
+        else:
+            # 사녹 날부터 가장 가까운 본방. 음방은 다음 주 방송에 잘못 붙지 않게 6일까지만 본다
+            last = (datetime.fromisoformat(r["d"]) + timedelta(days=14 if YEAREND.search(r["show"]) else 6)).strftime("%Y-%m-%d")
+            hits = [e for e in events.values() if e["c"] == "music" and e["t"].endswith("본방")
+                    and r["d"] <= e["d"] <= last and r["show"] in (e.get("n") or e["t"])]
+            hits = sorted(hits, key=lambda e: e["d"])[:1]
+            for e in hits:
                 e["s"] = 1
                 e.pop("sd", None)
                 if r["d"] != e["d"]:
                     e["sd"] = r["d"]
+        if not hits:
+            waiting.append(r)
+    return waiting
 
 
 def main():
@@ -388,8 +402,8 @@ def main():
         if e["c"] in ("concert", "fanmeeting") and any(e["d"] == d and key in e["t"] for d, key in SOUNDCHECK):
             e["sc"] = True
     mark_yearend(events)
-    if PREREC_FILE.exists():
-        apply_prerec(events, json.loads(PREREC_FILE.read_text(encoding="utf-8")))
+    if NOTICES_FILE.exists():
+        apply_notices(events, json.loads(NOTICES_FILE.read_text(encoding="utf-8")))
 
     added = [k for k in events if k not in old]
     changed = [k for k in events if k in old and old[k] != events[k]]
