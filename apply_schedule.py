@@ -5,7 +5,7 @@
 사용법: python apply_schedule.py [일정.txt] --date 2026-12-31 [--notices 공지.txt] [--publish] [--allow-remove]
         일정.txt 없이 --notices만 주면 사녹·사운드체크만 반영한다.
 공지.txt: 프롬 공지 목록의 제목을 한 줄에 하나씩 그대로. 사운드체크가 확인된 공연은 '사운드체크 2027-01-23'
-일정.txt: '[오프라인]' 줄 아래에 오프라인 일정, '[콘텐츠]' 줄 아래에 콘텐츠 일정을 한 줄에 하나씩
+일정.txt: 저장소의 schedule.txt는 첫 줄이 '날짜 2026-12-31'. '[오프라인]' 줄 아래에 오프라인 일정, '[콘텐츠]' 줄 아래에 콘텐츠 일정을 한 줄에 하나씩
           예) 1/23 토 18시 [2nd 팬미팅 FROMIS ON AIR : 친구] Day 1
 """
 import argparse
@@ -35,7 +35,7 @@ def schedule_lines(text):
         if line in ("[오프라인]", "[콘텐츠]"):
             section = line
             continue
-        if not line:
+        if not line or re.fullmatch(r"날짜 \d{4}-\d{2}-\d{2}", line):
             continue
         match = DAY_LINE.match(line)
         if section is None or not match:

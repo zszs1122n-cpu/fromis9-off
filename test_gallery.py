@@ -116,7 +116,8 @@ class GalleryTests(unittest.TestCase):
         self.assertEqual(events[1]['t'], '2nd 팬미팅 FROMIS ON AIR 친구 IN JAPAN Day 2')
 
     def test_drive_schedule_keeps_offline_and_yearend_only(self):
-        text = """[오프라인]
+        text = """날짜 2026-12-31
+[오프라인]
 1/23 토 18시 [2nd 팬미팅 FROMIS ON AIR : 친구] Day 1
 [콘텐츠]
 12/31 목 20시50분 MBC [가요대제전]

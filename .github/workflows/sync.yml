@@ -1,10 +1,17 @@
 # 매일 오전 9시(KST)에 영상 캘린더와 필굿의 갤러리 원문을 확인한다.
+# 클라우드 예약 작업이 드라이브 일정 이미지를 옮겨 적은 schedule.txt를 올리면 바로 반영한다.
 name: 오프 일정 동기화
 
 on:
   schedule:
     - cron: "0 0 * * *"   # UTC 00:00 = KST 09:00
   workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [schedule.txt]
+
+concurrency:
+  group: sync-events
 
 permissions:
   contents: write
@@ -17,7 +24,16 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      - name: 드라이브 일정 반영
+        if: github.event_name == 'push'
+        run: |
+          python -m pip install -r requirements.txt
+          python -m unittest -q test_gallery
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          python apply_schedule.py schedule.txt --date "$(sed -n '1s/^날짜 //p' schedule.txt | tr -d '\r')" --publish
       - name: 일정 가져오기
+        if: github.event_name != 'push'
         env:
           OFF_OUT: docs/events.json
         run: |
@@ -25,6 +41,7 @@ jobs:
           python -m unittest -q test_gallery
           python sync.py
       - name: 바뀐 일정 저장
+        if: github.event_name != 'push'
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
