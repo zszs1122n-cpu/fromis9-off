@@ -168,6 +168,8 @@ def apply_lines(lines, old, now, today, allow_remove):
     if done.returncode:
         return "동기화 실패: " + done.stderr.strip()[-400:]
     new = json.loads(OUT.read_bytes())
+    if new["calendar"]["status"] != "ok":  # 이 실행 환경의 접속 문제를 사이트에 '캘린더 확인 실패'로 올리지 않는다
+        return "구글 캘린더 접속 실패: " + new["calendar"].get("error", "")
     if new["gallery"]["status"] != "ok":
         return "일정 해석 실패: " + new["gallery"].get("error", "")
     gone = missing_future(old["events"], new["events"], today)
