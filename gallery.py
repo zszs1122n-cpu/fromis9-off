@@ -12,6 +12,7 @@ KST = timezone(timedelta(hours=9))
 BASE = "https://gall.dcinside.com"
 TITLE = "앞으로 일정 스케줄"
 AUTHOR = "필굿"
+DRIVE = "드라이브 일정 이미지"  # apply_schedule.py가 넣은 원문 표시
 DAY_LINE = re.compile(r"^\s*(\?)?\s*(\d{1,2})/(\d{1,2})\s+([월화수목금토일])\s+(.*)$")
 ONLINE = re.compile(r"유튜브|라디오|SBS파워FM|MBC every1|방송|온라인|영상통화|영통", re.I)
 
@@ -249,7 +250,11 @@ def sync_gallery(events, old, previous=None, now=None, fetch=fetch_html, classif
         meta.update(status="ok", checkedAt=now.isoformat(timespec="seconds"), eventCount=len(additions))
     except Exception as exc:
         # 원문 실패를 '일정 없음'으로 취급하지 않는다. 마지막 확인 일정을 유지한다.
-        meta.update(status="failed", error=str(exc))
+        if (previous and previous.get("status") == "ok" and previous.get("foundIn") == DRIVE
+                and now - datetime.fromisoformat(previous["checkedAt"]) < timedelta(hours=36)):
+            meta = dict(previous)  # 드라이브 이미지로 최근 확인했으면 디시 차단은 실패로 표시하지 않는다
+        else:
+            meta.update(status="failed", error=str(exc))
         cached = {key: dict(event) for key, event in old.items() if event.get("source") == "gallery"}
         merge_events(events, cached, old)
         for key, event in old.items():

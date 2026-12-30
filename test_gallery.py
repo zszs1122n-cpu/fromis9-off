@@ -3,6 +3,7 @@ from datetime import datetime
 from unittest.mock import patch
 
 import gallery
+from apply_schedule import missing_future, schedule_lines
 from sync import classify, mark_yearend
 
 
@@ -113,6 +114,33 @@ class GalleryTests(unittest.TestCase):
         self.assertEqual([(e['d'], e['c'], e.get('time')) for e in events],
                          [('2027-02-14', 'fanmeeting', '18:00'), ('2027-02-22', 'fanmeeting', None)])
         self.assertEqual(events[1]['t'], '2nd 팬미팅 FROMIS ON AIR 친구 IN JAPAN Day 2')
+
+    def test_drive_schedule_keeps_offline_and_yearend_only(self):
+        text = """[오프라인]
+1/23 토 18시 [2nd 팬미팅 FROMIS ON AIR : 친구] Day 1
+[콘텐츠]
+12/31 목 20시50분 MBC [가요대제전]
+1/1 금 18시 [워크맨] : 지원
+1/7 목 18시 [프로미스나인 팬미팅 다시보기]"""
+        self.assertEqual(schedule_lines(text), ['1/23 토 18시 [2nd 팬미팅 FROMIS ON AIR : 친구] Day 1',
+                                                '12/31 목 20시50분 MBC [가요대제전]'])
+        for bad in ('[오프라인]\n[콘텐츠]\n1/1 금 18시 [워크맨]', '[오프라인]\n읽을 수 없는 줄', '1/23 토 18시 [팬미팅]'):
+            with self.assertRaises(ValueError):
+                schedule_lines(bad)
+
+    def test_missing_future_gallery_events_are_reported(self):
+        event = {'d': '2027-01-23', 't': '팬미팅', 'c': 'fanmeeting', 'source': 'gallery'}
+        before = {'a': event, 'past': {**event, 'd': '2026-01-01'}, 'cal': {**event, 'source': None}}
+        self.assertEqual(missing_future(before, {}, '2026-12-31'), [event])
+        self.assertEqual(missing_future(before, {'a': event}, '2026-12-31'), [])
+
+    def test_recent_drive_check_is_not_marked_failed_when_gallery_is_blocked(self):
+        def status(hours):
+            previous = {**POST, 'status': 'ok', 'foundIn': gallery.DRIVE,
+                        'checkedAt': (NOW - gallery.timedelta(hours=hours)).isoformat()}
+            with patch.object(gallery, 'find_latest', side_effect=gallery.GalleryError('403')):
+                return gallery.sync_gallery({}, {}, previous, NOW, classify=classify)['status']
+        self.assertEqual((status(5), status(48)), ('ok', 'failed'))
 
     def test_existing_calendar_id_preserved_and_musical_not_duplicated(self):
         existing = {'calendar-id': {'d': '2026-10-09', 't': '뮤지컬 헬스키친 공연 지원', 'c': 'musical'}}
