@@ -3,8 +3,8 @@ from datetime import datetime
 from unittest.mock import patch
 
 import gallery
-from apply_schedule import missing_future, schedule_lines
-from sync import classify, mark_yearend
+from apply_schedule import missing_future, parse_prerec, schedule_lines
+from sync import apply_prerec, classify, mark_yearend
 
 
 SCHEDULE = """10/7 수 19시 유튜브 [워크맨 워크돌 EP.29] : 지원
@@ -127,6 +127,18 @@ class GalleryTests(unittest.TestCase):
         for bad in ('[오프라인]\n[콘텐츠]\n1/1 금 18시 [워크맨]', '[오프라인]\n읽을 수 없는 줄', '1/23 토 18시 [팬미팅]'):
             with self.assertRaises(ValueError):
                 schedule_lines(bad)
+
+    def test_confirmed_prerecording_is_validated_and_attached(self):
+        record = parse_prerec('2027-01-07, 2027-01-08, 뮤직뱅크', '2027-01-08')
+        for bad in ('2027-01-07,2027-01-08,모르는방송', '2026-12-01,2026-12-02,뮤직뱅크', '2027-01-07,2027-01-06,뮤직뱅크', '2027-01-07'):
+            with self.assertRaises(ValueError):
+                parse_prerec(bad, '2027-01-08')
+        live = {'d': '2027-01-08', 't': '[새 노래] 1주차 뮤직뱅크 본방', 'c': 'music', 'n': '뮤직뱅크', 'k': 'live'}
+        events = {'a': live, 'b': {**live, 'd': '2027-01-15'}, 'c': {**live, 'n': '인기가요', 't': '[새 노래] 1주차 인기가요 본방'}}
+        apply_prerec(events, [record])
+        self.assertEqual((events['a']['s'], events['a']['sd']), (1, '2027-01-07'))
+        self.assertNotIn('s', events['b'])
+        self.assertNotIn('s', events['c'])
 
     def test_missing_future_gallery_events_are_reported(self):
         event = {'d': '2027-01-23', 't': '팬미팅', 'c': 'fanmeeting', 'source': 'gallery'}
