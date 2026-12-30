@@ -20,6 +20,11 @@ class GalleryError(RuntimeError):
     pass
 
 
+def with_city_in(title):
+    """해외 도시 앞에 IN을 넣어 캘린더·갤러리 제목과 '해외 투어' 분류를 맞춘다."""
+    return re.sub(r"(?<!\bIN)\s+(TAIPEI|TOKYO|HONG KONG)(?=\s|$)", r" IN \1", title, flags=re.I)
+
+
 def fetch_html(url):
     req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0", "Referer": BASE})
     with urllib.request.urlopen(req, timeout=25) as response:
@@ -147,13 +152,15 @@ def offline_events(post, today, classify):
                 raise GalleryError(f"해석할 수 없는 일정 줄: {line}")
             continue  # 부연 설명
         uncertain, month, day, weekday, rest = match.groups()
-        year = posted.year + (int(month) == 1 and posted.month == 12)
+        if uncertain or ONLINE.search(rest):
+            count += 1
+            continue  # 쓰지 않는 줄의 요일 오타로 글 전체를 버리지 않는다
+        # 게시 달보다 반년 넘게 이른 달은 내년 일정이다 (12월 글의 1·2월 일정)
+        year = posted.year + (int(month) < posted.month - 6)
         date = datetime(year, int(month), int(day), tzinfo=KST)
         if "월화수목금토일"[date.weekday()] != weekday:
             raise GalleryError(f"날짜/요일 불일치: {line}")
         count += 1
-        if uncertain or ONLINE.search(rest):
-            continue
         time = re.match(r"(\d{1,2})시(?:\s*(\d{1,2})분)?\s*", rest)
         clock = None
         if time:
@@ -162,10 +169,11 @@ def offline_events(post, today, classify):
                 raise GalleryError(f"잘못된 시간: {line}")
             clock = f"{hour:02}:{minute:02}"
             rest = rest[time.end():]
+            if rest.startswith("(미확정)"):  # 날짜만 확정되고 시간은 미확정
+                clock, rest = None, rest[len("(미확정)"):].strip()
         title = re.sub(r"[\[\]]", "", rest)
         title = re.sub(r"\s*:\s*", " ", title).strip()
-        # 도시 앞에 IN을 넣어 기존 사이트의 해외 투어 분류와 맞춘다.
-        title = re.sub(r"\s+(TAIPEI|TOKYO|HONG KONG)(?=\s|$)", r" IN \1", title, flags=re.I)
+        title = with_city_in(title)
         cat = classify(title)
         if cat is None:
             continue
@@ -191,6 +199,8 @@ def identity(event):
         title = "헬스키친 지원"
     else:
         title = re.sub(r"\bfromis_9\b|\b20\d\d\b|[\[\]]", "", title, flags=re.I)
+        title = re.sub(r"\bKBS2\b", "KBS", title)  # 캘린더는 KBS, 갤러리는 KBS2로 적는다
+        title = re.sub(r" 본방$", "", title)  # 연말 무대는 저장할 때 ' 본방'이 붙는다
     return event["d"], event["c"], re.sub(r"[\W_]", "", title).casefold()
 
 
@@ -212,19 +222,25 @@ def merge_events(events, additions, old):
             # 다음에 캘린더가 채워져도 최초 갤러리 ID를 계속 사용한다.
             previous = old_gallery.get(identity(event))
             if previous and len(matched) == 1:
-                events[previous] = {**events.pop(matched[0]), "source": "gallery"}
+                merged = {**events.pop(matched[0]), "source": "gallery"}
+                # 따로 떠 있던 캘린더 ID에 남긴 체크·메모는 사이트가 alias를 보고 옮긴다.
+                alias = {matched[0], *merged.get("alias", []), *old[previous].get("alias", [])} - {previous}
+                if alias:
+                    merged["alias"] = sorted(alias)
+                events[previous] = merged
                 if event.get("sc") is False:
                     events[previous]["sc"] = False
         else:
             events[old_gallery.get(identity(event), key)] = event
 
 
-def sync_gallery(events, old, previous=None, now=None, fetch=fetch_html, classify=None):
+def sync_gallery(events, old, previous=None, now=None, fetch=fetch_html, classify=None, post=None):
+    """post를 주면 갤러리에 접속하지 않고 그 원문(직접 확인한 글)을 쓴다."""
     now = now or datetime.now(KST)
     meta = {**(previous or {}), "checkedAt": now.isoformat(timespec="seconds")}
     today = now.date().isoformat()
     try:
-        post = find_latest(fetch)
+        post = post or find_latest(fetch)
         if previous and previous.get("postedAt") and (post["postedAt"], post["number"]) < (previous["postedAt"], previous.get("number", 0)):
             raise GalleryError("이전 확인 원문보다 오래된 글이 반환됨")
         additions = offline_events(post, today, classify)

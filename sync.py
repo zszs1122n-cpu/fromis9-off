@@ -17,18 +17,19 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from history import HISTORY, MUSIC_SHOWS
-from gallery import sync_gallery
+from gallery import sync_gallery, with_city_in
 
 ICS_URL = (
     "https://calendar.google.com/calendar/ical/"
     "c04c6ea6c1d803550616182c4ef41f596fc5fbe4d5b51d2294b2003c3c14b1ce"
     "%40group.calendar.google.com/public/basic.ics"
 )
-YEARS = ("2022", "2023", "2024", "2025", "2026")
 ROOT = Path(__file__).parent
 # 공개 사이트(GitHub Actions)에서는 OFF_OUT=docs/events.json 으로 실행한다
 OUT = Path(os.environ["OFF_OUT"]) if os.environ.get("OFF_OUT") else ROOT / "out" / "events.json"
 KST = timezone(timedelta(hours=9))
+# 캘린더에서 가져올 연도: 2022년부터 내년까지 (해가 바뀌어도 고칠 필요 없게)
+YEARS = tuple(str(y) for y in range(2022, datetime.now(KST).year + 2))
 
 # 제목에 이게 들어가면 영상/온라인 콘텐츠로 보고 제외
 EXCLUDE = re.compile(
@@ -40,6 +41,7 @@ EXCLUDE = re.compile(
     r"채팅|발매|응원법|COUNTDOWN LIVE|COMEBACK LIVE|트위터|공식 X|워너비|직캠|"
     r"브이라이브|위버스 라이브|온라인|방구석|Choreography|[Vv]ideo|Stationhead|We Log|Stage cam|"
     r"출근길|아이컨택캠|Stage Mix|Film|Ep\.|EP\.|백스테이지|퇵길|"
+    r"댄스 ?브레이크|라인업|"
     r"시즌 ?그리팅|[Ss]eason'?s [Gg]reeting"  # 시즌그리팅 팬싸는 목록에서 빼고 '+ 팬싸 추가'로 직접 넣게 함 (사용자 요청)
 )
 
@@ -116,6 +118,30 @@ TWO_SHOWS = [
     ("2025-09-23", "IN Tokyo"),
 ]
 
+# 사운드체크가 있는 공연·팬미팅: (날짜, 제목에 들어간 말).
+# 콘서트 기본 규칙(docs/index.html)으로 안 생기는 것만 적는다.
+SOUNDCHECK = [
+    # 캘린더 제목으로 이미 사이트에 떠 있던 항목 유지
+    ("2026-10-25", "TAIPEI"),
+    ("2026-11-22", "HONG KONG"),
+    # 사용자 확인
+    ("2026-11-14", "TOKYO"),
+    ("2026-11-15", "TOKYO"),
+    ("2027-01-23", "팬미팅"),
+    ("2027-01-24", "팬미팅"),
+]
+
+# 연말 무대(가요대축제·가요대제전·가요대전)는 페스티벌이 아니라 음방처럼 본방·사녹으로 센다 (사용자 요청).
+# 이 해부터는 누락되지 않게 사녹 항목을 기본으로 만든다. 그 전 해는 사녹이 확인되면 YEAREND_PREREC에 적는다.
+YEAREND = re.compile(r"가요대(?:축제|제전|전)")
+YEAREND_PREREC_FROM = "2026"
+# 본방 날짜 → 사녹 날짜 (같은 날이면 같은 날짜), 사녹이 없었으면 None
+YEAREND_PREREC = {
+    # 2026년은 갤러리 당일 사녹 후기로 확인
+    "2026-12-18": "2026-12-17",  # KBS 가요대축제
+    "2026-12-31": "2026-12-30",  # MBC 가요대제전 (하영)
+}
+
 # 사녹이 있었던 활동 주차 (사용자 확인). 활동 첫 음방이 있는 주(월~일)가 1주차.
 # 키는 연도 또는 활동명(활동명이 먼저). 값이 None이면 그 주의 모든 음방에 사녹, 집합이면 그 방송에만 사녹.
 PREREC_WEEKS = {
@@ -128,6 +154,7 @@ PREREC_WEEKS = {
 # (카테고리, 정규식) — 위에서부터 먼저 맞는 것으로 분류
 RULES = [
     ("fansign", r"팬사인|팬싸"),
+    ("music", YEAREND.pattern),
     # 팬미팅과 따로 세는 팬 이벤트: #wenow, 한가위 대잔치, Supersonic 발대식 (사용자 요청)
     ("fanevent", r"OFFLINE EVENT|발대식"),
     ("fanmeeting", r"팬미팅|팬밋업|FAN PARTY|팬파티|팬콘"),
@@ -139,7 +166,7 @@ RULES = [
     ("musical", r"뮤지컬"),
     ("festival", r"페스티벌|페스타|FESTA|[Ff]estival|FESTIVAL|워터밤|Waterbomb|워터 ?뮤직|풀파티|"
                  r"K-PULSE|KWAVE|SUPERPOP|THE SHINE|AKMF|PASSTIVAL|축제|문화제|드론제전|"
-                 r"팬스티벌|Kstyle PARTY|가요대제전|가요대축제|가요대전|뮤직어워즈|하트 ?드림 ?어워즈|Awards|AWARDS|MAMA"),
+                 r"팬스티벌|Kstyle PARTY|뮤직어워즈|하트 ?드림 ?어워즈|Awards|AWARDS|MAMA"),
     ("event", r"행사|포토콜|포토월|그린카펫|시사회|개막|전야제|축하공연|코리아 온 스테이지|로드 ?쇼|"
               r"리스닝파티|뷰잉 파티|사진전|론칭 이벤트|시구|SHOWCASE|쇼케이스|공개방송"),
 ]
@@ -236,11 +263,29 @@ def group_music(events: dict, descs: dict):
                 e["t"] = prefix + e["t"]
 
 
+def mark_yearend(events: dict):
+    """연말 무대 제목에 ' 본방'을 붙이고 사녹 표시(s=1)를 한다."""
+    for e in events.values():
+        if e["c"] != "music" or not YEAREND.search(e["t"]) or "사녹" in e["t"]:
+            continue
+        e["t"] = re.sub(r" 본방$", "", e["t"]) + " 본방"
+        e.pop("s", None)
+        e.pop("sd", None)
+        rec = YEAREND_PREREC.get(e["d"], e["d"] if e["d"] >= YEAREND_PREREC_FROM else None)
+        if rec:
+            e["s"] = 1
+            if rec != e["d"]:
+                e["sd"] = rec
+
+
 def main():
     old_data = {}
     if OUT.exists():
         old_data = json.loads(OUT.read_text(encoding="utf-8"))
     old = old_data.get("events", {})
+    for e in old.values():  # 예전에 페스티벌로 저장된 연말 무대도 새 분류로 비교해야 중복되지 않는다
+        if e["c"] == "festival" and YEAREND.search(e["t"]):
+            e["c"] = "music"
     now = datetime.now(KST).isoformat(timespec="seconds")
     calendar = {"status": "ok", "checkedAt": now}
     try:
@@ -280,6 +325,8 @@ def main():
         m = re.search(r'href="([^"]+)"', desc) or re.search(r"(https?://[^\s<\"\\]+)", desc)
         if start[:4] not in YEARS:
             continue
+        if cat == "concert":
+            title = with_city_in(title)
         item = {"d": day, "t": title, "c": cat}
         name = show_name(title)
         plain_show = re.fullmatch(r"\s*(쇼!\s*)?(뮤직뱅크|음악중심|인기가요|엠카운트다운|더쇼|쇼 ?챔피언)\s*(MCOUNTDOWN)?\s*", title)
@@ -319,7 +366,14 @@ def main():
         events[k] = dict(e)
         seen.add(k)
 
-    gallery = sync_gallery(events, old, old_data.get("gallery"), classify=classify)
+    # 갤러리가 자동 접속을 막는 동안엔 브라우저로 확인한 글을 파일로 넣을 수 있다:
+    # GALLERY_POST=파일.json  ({"number", "postedAt", "morningDate", "url", "foundIn", "schedule"})
+    post = json.loads(Path(os.environ["GALLERY_POST"]).read_text(encoding="utf-8")) if os.environ.get("GALLERY_POST") else None
+    gallery = sync_gallery(events, old, old_data.get("gallery"), classify=classify, post=post)
+    for e in events.values():
+        if e["c"] in ("concert", "fanmeeting") and any(e["d"] == d and key in e["t"] for d, key in SOUNDCHECK):
+            e["sc"] = True
+    mark_yearend(events)
 
     added = [k for k in events if k not in old]
     changed = [k for k in events if k in old and old[k] != events[k]]

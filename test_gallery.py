@@ -3,7 +3,7 @@ from datetime import datetime
 from unittest.mock import patch
 
 import gallery
-from sync import classify
+from sync import classify, mark_yearend
 
 
 SCHEDULE = """10/7 수 19시 유튜브 [워크맨 워크돌 EP.29] : 지원
@@ -105,6 +105,15 @@ class GalleryTests(unittest.TestCase):
         events = gallery.offline_events({**POST, 'postedAt': '2026-12-31T23:30:00+09:00', 'schedule': '1/1 금 [뮤지컬 헬스키친] : 지원'}, '2027-01-01', classify)
         self.assertEqual(next(iter(events.values()))['d'], '2027-01-01')
 
+    def test_december_post_with_next_year_typo_and_unconfirmed_time(self):
+        post = {**POST, 'postedAt': '2026-12-31T00:17:37+09:00', 'schedule': """1/5 월 22시30분 MBC every1 [계약결혼 15회] : 채영 MC
+2/14 일 18시 [2nd 팬미팅 FROMIS ON AIR : 친구] IN BANGKOK
+2/22 월 18시(미확정) [2nd 팬미팅 FROMIS ON AIR : 친구] IN JAPAN Day 2"""}
+        events = sorted(gallery.offline_events(post, '2026-12-31', classify).values(), key=lambda e: e['d'])
+        self.assertEqual([(e['d'], e['c'], e.get('time')) for e in events],
+                         [('2027-02-14', 'fanmeeting', '18:00'), ('2027-02-22', 'fanmeeting', None)])
+        self.assertEqual(events[1]['t'], '2nd 팬미팅 FROMIS ON AIR 친구 IN JAPAN Day 2')
+
     def test_existing_calendar_id_preserved_and_musical_not_duplicated(self):
         existing = {'calendar-id': {'d': '2026-10-09', 't': '뮤지컬 헬스키친 공연 지원', 'c': 'musical'}}
         gallery.merge_events(existing, gallery.offline_events(POST, '2026-10-07', classify), {})
@@ -119,6 +128,43 @@ class GalleryTests(unittest.TestCase):
         self.assertEqual(list(existing), [key])
         self.assertEqual(existing[key]['source'], 'gallery')
         self.assertIs(existing[key]['sc'], False)
+
+    def test_calendar_title_without_in_merges_and_keeps_alias(self):
+        old = gallery.offline_events(POST, '2026-10-07', classify)
+        key = next(k for k, e in old.items() if 'TOKYO 1일차' in e['t'])
+        calendar = {'d': '2026-11-14', 't': gallery.with_city_in('ASIA TOUR [TOMORROW GLOW.] TOKYO 1일차'), 'c': 'concert'}
+        self.assertEqual(calendar['t'], gallery.with_city_in(calendar['t']))
+        # 이미 두 개로 저장된 상태에서 시작해도 하나로 합쳐지고, 다음 동기화에도 alias가 남는다.
+        before = {**old, 'cal': calendar}
+        for _ in range(2):
+            events = {'cal': dict(calendar)}
+            with patch.object(gallery, 'find_latest', side_effect=gallery.GalleryError('접근 실패')):
+                gallery.sync_gallery(events, before, POST, datetime(2026, 12, 31, 9, tzinfo=gallery.KST), classify=classify)
+            self.assertNotIn('cal', events)
+            self.assertEqual(sum(e['d'] == '2026-11-14' for e in events.values()), 1)
+            self.assertEqual(events[key]['alias'], ['cal'])
+            before = events
+
+    def test_kbs_and_kbs2_are_the_same_event(self):
+        a = {'d': '2026-12-18', 't': 'KBS 가요대축제', 'c': 'music'}
+        self.assertEqual(gallery.identity(a), gallery.identity({**a, 't': 'KBS2 가요대축제'}))
+
+    def test_festival_related_videos_are_not_offline_events(self):
+        self.assertIsNone(classify('Vitamin ME 가요대축제 댄스브레이크'))
+        self.assertIsNone(classify('가요대축제 2차 라인업'))
+
+    def test_yearend_shows_count_as_music_with_prerecording(self):
+        for title in ('KBS 가요대축제', 'MBC 가요대제전', 'SBS 가요대전'):
+            self.assertEqual(classify(title), 'music')
+        events = {'new': {'d': '2026-12-18', 't': 'KBS 가요대축제', 'c': 'music'},
+                  'old': {'d': '2025-12-19', 't': '2025 가요대축제', 'c': 'music'}}
+        before = gallery.identity(events['new'])
+        for _ in range(2):  # 다시 동기화해도 ' 본방'이 겹쳐 붙지 않는다
+            mark_yearend(events)
+        self.assertEqual(events['new']['t'], 'KBS 가요대축제 본방')
+        self.assertEqual(events['new']['s'], 1)
+        self.assertNotIn('s', events['old'])
+        self.assertEqual(gallery.identity(events['new']), before)
 
     def test_failure_preserves_snapshot_and_success_removes_omitted_future_only(self):
         old = gallery.offline_events(POST, '2026-10-07', classify)
