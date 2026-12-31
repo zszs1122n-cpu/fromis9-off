@@ -199,7 +199,8 @@ button { cursor: pointer; }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
 
 /* 소개·백업 */
-.intro { margin: -12px 0 0; font-size: 13px; color: var(--muted); }
+.intro { margin: -12px 0 0; font-size: 13px; color: var(--muted); display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; }
+.intro .linkbtn { font-size: 13px; }
 .backup { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 14px 16px; display: flex; flex-direction: column; gap: 10px; font-size: 13px; color: var(--muted); }
 .backup .bar-row { gap: 8px; }
 .backup b { color: var(--fg); font-weight: 600; }
@@ -271,7 +272,10 @@ body { margin: 0; }
     <h1>프나 오프 일지 <span>☘</span></h1>
     <div class="sync" id="sync">일정 불러오는 중…</div>
   </header>
-  <p class="intro">로그인 없이 쓰는 프로미스나인 오프 기록장이에요. 체크와 메모는 이 기기의 브라우저에만 저장돼요.</p>
+  <div class="intro">
+    <span>로그인 없이 쓰는 프로미스나인 오프 기록장이에요. 체크와 메모는 이 기기의 브라우저에만 저장돼요.</span>
+    <button type="button" class="linkbtn" id="toggleHiddenTop" data-hidden-toggle>숨긴 일정 보기</button>
+  </div>
 
   <section class="ticket" aria-label="오프 누적 기록">
     <div class="ticket-main">
@@ -383,7 +387,7 @@ body { margin: 0; }
 
   <footer class="foot">
     <span>동그라미를 누르면 1회 추가 · 제목을 누르면 대기 시간·본 시간·쓴 돈·만족도·메모를 적을 수 있어요 · 음방은 사녹과 본방을 따로 세요 · 사첵·미팬은 기본으로 오프 횟수에서 빼고 대기·본 시간에만 더해요</span>
-    <button id="toggleHidden">숨긴 일정 보기</button>
+    <button id="toggleHidden" data-hidden-toggle>숨긴 일정 보기</button>
   </footer>
 
   <section class="backup" aria-label="기록 백업">
@@ -1110,7 +1114,14 @@ body { margin: 0; }
 
   $("q").addEventListener("input", (e) => { ui.q = e.target.value; render(); });
   $("onlyDone").addEventListener("click", (e) => { ui.onlyDone = !ui.onlyDone; e.currentTarget.setAttribute("aria-pressed", ui.onlyDone); render(); });
-  $("toggleHidden").addEventListener("click", (e) => { ui.showHidden = !ui.showHidden; e.currentTarget.textContent = ui.showHidden ? "전체 일정으로 돌아가기" : "숨긴 일정 보기"; render(); });
+  function toggleHidden() {
+    ui.showHidden = !ui.showHidden;
+    document.querySelectorAll("[data-hidden-toggle]").forEach((b) => { b.textContent = ui.showHidden ? "전체 일정으로 돌아가기" : "숨긴 일정 보기"; });
+    render();
+  }
+  $("toggleHidden").addEventListener("click", toggleHidden);
+  // 위쪽 버튼은 목록과 멀리 떨어져 있어서, 켤 때 목록 위치로 내려 준다
+  $("toggleHiddenTop").addEventListener("click", () => { toggleHidden(); if (ui.showHidden) $("q").closest(".bar").scrollIntoView({ block: "start" }); });
   function setMode(mode) {
     document.querySelectorAll("[data-mode]").forEach((b) => b.setAttribute("aria-pressed", b.dataset.mode === mode));
     $("addform").hidden = mode !== "event";
